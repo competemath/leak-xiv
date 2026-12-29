@@ -31,6 +31,19 @@ class LeakXIVTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             rp.resolve_effective_imports("import Tengai", "Tengai\n#eval IO.println 1")
+        phys = rp.resolve_effective_imports(
+            "import Tengai\\nimport TengaiSolver",
+            "TengaiData.Topic.AnalysisInequalities",
+            mode="physics",
+        )
+        self.assertEqual(
+            phys.splitlines(),
+            [
+                "import Tengai.Modes.Physics",
+                "import TengaiSolver",
+                "import TengaiData.Topic.AnalysisInequalities",
+            ],
+        )
         self.assertNotEqual(bp.forbidden_violations("axiom hole : 1 = 2"), [])
 
 

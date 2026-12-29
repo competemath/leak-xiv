@@ -23,14 +23,54 @@ import time
 REPL_BIN = "/opt/repl/.lake/build/bin/repl"
 PROJECT_DIR = "/opt/gateway"
 POOL_SIZE = int(os.environ.get("POOL_SIZE", "2"))
+TENGAI_MODE = os.environ.get("TENGAI_MODE", "full").strip()
 TENGAI_SNAPSHOT_DIR = os.environ.get("TENGAI_SNAPSHOT_DIR", "").strip()
 TENGAI_EXTRA_IMPORTS = os.environ.get("TENGAI_EXTRA_IMPORTS", "").strip()
 MOD_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")
 
+TENGAI_MODE_MAP: dict[str, str] = {
+    "": "Tengai",
+    "full": "Tengai",
+    "all": "Tengai",
+    "omnibus": "Tengai",
+    "surgical-robotics": "Tengai.Modes.SurgicalRobotics",
+    "robotics": "Tengai.Modes.SurgicalRobotics",
+    "surgical": "Tengai.Modes.SurgicalRobotics",
+    "physics": "Tengai.Modes.Physics",
+    "control-optimization": "Tengai.Modes.ControlOptimization",
+    "control": "Tengai.Modes.ControlOptimization",
+    "optimization": "Tengai.Modes.ControlOptimization",
+    "kalman": "Tengai.Modes.ControlOptimization",
+    "mpc": "Tengai.Modes.ControlOptimization",
+    "discrete-algebra": "Tengai.Modes.DiscreteAlgebra",
+    "algebra": "Tengai.Modes.DiscreteAlgebra",
+    "number-theory": "Tengai.Modes.DiscreteAlgebra",
+    "combinatorics": "Tengai.Modes.DiscreteAlgebra",
+    "core": "Tengai.Modes.Core",
+}
 
-def resolve_effective_imports(base_imports: str, extra_csv: str = TENGAI_EXTRA_IMPORTS) -> str:
-    lines = [ln.strip() for ln in base_imports.replace("\\n", "\n").splitlines() if ln.strip()]
-    seen = set(lines)
+
+def resolve_mode_module(mode: str = TENGAI_MODE) -> str:
+    key = (mode or "full").strip().lower().replace("_", "-")
+    if key not in TENGAI_MODE_MAP:
+        raise ValueError(f"unknown TENGAI_MODE {mode!r}; valid modes: {sorted(k for k in TENGAI_MODE_MAP if k)}")
+    return TENGAI_MODE_MAP[key]
+
+
+def resolve_effective_imports(
+    base_imports: str,
+    extra_csv: str = TENGAI_EXTRA_IMPORTS,
+    mode: str = TENGAI_MODE,
+) -> str:
+    mode_mod = resolve_mode_module(mode)
+    raw_lines = [ln.strip() for ln in base_imports.replace("\\n", "\n").splitlines() if ln.strip()]
+    lines: list[str] = []
+    seen: set[str] = set()
+    for ln in raw_lines:
+        effective = f"import {mode_mod}" if ln == "import Tengai" else ln
+        if effective not in seen:
+            lines.append(effective)
+            seen.add(effective)
     for part in extra_csv.split(","):
         mod = part.strip()
         if not mod:
