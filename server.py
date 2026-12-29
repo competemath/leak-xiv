@@ -37,13 +37,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger("leak-xiv")
 
 VERIFY_TIMEOUT_S = float(os.environ.get("VERIFY_TIMEOUT_S", "300"))
-GATEWAY_DIR = os.environ.get("GATEWAY_DIR", "/opt/gateway")
-LEAN4EXPORT_BIN = os.environ.get("LEAN4EXPORT_BIN", "/opt/lean4export/.lake/build/bin/lean4export")
-WARRANT_BIN = os.environ.get("WARRANT_BIN", "/opt/warrant/_build/default/bin/main.exe")
-TENGAI_AUDIT_BIN = os.environ.get(
-    "TENGAI_AUDIT_BIN",
-    "/opt/gateway/.lake/packages/Tengai/.lake/build/bin/tengai-audit",
-)
+GATEWAY_DIR = "/opt/gateway"
+LEAN4EXPORT_BIN = "/opt/lean4export/.lake/build/bin/lean4export"
+WARRANT_BIN = "/opt/warrant/_build/default/bin/main.exe"
+TENGAI_AUDIT_BIN = "/opt/gateway/.lake/packages/Tengai/.lake/build/bin/tengai-audit"
+LEAN_TOOLCHAIN = "leanprover/lean4:v4.37.1"
+IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_'.]*$")
 AXIOM_ALLOWED = ("propext", "Classical.choice", "Quot.sound")
 AXIOM_ORACLE_PREFIXES = ("Lean.ofReduceBool", "Lean.trustCompiler")
 
@@ -62,13 +61,14 @@ def run_independent_warrant_gate(body: str, target_name: str) -> dict:
     if not (os.path.isfile(LEAN4EXPORT_BIN) and os.path.isfile(WARRANT_BIN) and os.path.isdir(GATEWAY_DIR)):
         return {"available": False, "checker": "warrant"}
 
-    lean_bin = subprocess.run(
-        ["lake", "env", "which", "lean"],
-        cwd=GATEWAY_DIR,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    if target_name and not IDENT_RE.fullmatch(target_name):
+        return {
+            "available": True,
+            "checker": "warrant",
+            "verified": False,
+            "error": f"invalid target identifier {target_name!r}",
+        }
+
     base_lp = subprocess.run(
         ["lake", "env", "printenv", "LEAN_PATH"],
         cwd=GATEWAY_DIR,
@@ -79,7 +79,7 @@ def run_independent_warrant_gate(body: str, target_name: str) -> dict:
 
     mod_name = f"LeakXIVCert_{uuid.uuid4().hex[:12]}"
     header = resolve_effective_imports("import Tengai\nimport TengaiSolver", TENGAI_EXTRA_IMPORTS)
-    lp_prefix = f"{TENGAI_SNAPSHOT_DIR}:" if TENGAI_SNAPSHOT_DIR else ""
+    lp_prefix = f"{os.path.realpath(TENGAI_SNAPSHOT_DIR)}:" if TENGAI_SNAPSHOT_DIR else ""
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         src_path = tdp / f"{mod_name}.lean"
@@ -88,7 +88,7 @@ def run_independent_warrant_gate(body: str, target_name: str) -> dict:
         env = {**os.environ, "LEAN_PATH": f"{tdp}:{lp_prefix}{base_lp}"}
 
         rc = subprocess.run(
-            [lean_bin, "-R", str(tdp), str(src_path), "-o", str(olean_path)],
+            ["elan", "run", LEAN_TOOLCHAIN, "lean", "-R", str(tdp), str(src_path), "-o", str(olean_path)],
             cwd=GATEWAY_DIR,
             env=env,
             capture_output=True,

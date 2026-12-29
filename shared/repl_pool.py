@@ -20,8 +20,8 @@ import re
 import subprocess
 import time
 
-REPL_BIN = os.environ.get("REPL_BIN", "/opt/repl/.lake/build/bin/repl")
-PROJECT_DIR = os.environ.get("GATEWAY_DIR", "/opt/gateway")
+REPL_BIN = "/opt/repl/.lake/build/bin/repl"
+PROJECT_DIR = "/opt/gateway"
 POOL_SIZE = int(os.environ.get("POOL_SIZE", "2"))
 TENGAI_SNAPSHOT_DIR = os.environ.get("TENGAI_SNAPSHOT_DIR", "").strip()
 TENGAI_EXTRA_IMPORTS = os.environ.get("TENGAI_EXTRA_IMPORTS", "").strip()
@@ -44,9 +44,10 @@ def resolve_effective_imports(base_imports: str, extra_csv: str = TENGAI_EXTRA_I
     return "\n".join(lines)
 
 
-def resolve_worker_env(project_dir: str = PROJECT_DIR, snapshot_dir: str = TENGAI_SNAPSHOT_DIR) -> tuple[list[str], dict[str, str]]:
+def resolve_worker_env(project_dir: str = PROJECT_DIR, snapshot_dir: str = TENGAI_SNAPSHOT_DIR) -> dict[str, str]:
     env = dict(os.environ)
     if snapshot_dir:
+        real_snap = os.path.realpath(snapshot_dir)
         base_lp = subprocess.run(
             ["lake", "env", "printenv", "LEAN_PATH"],
             cwd=project_dir,
@@ -54,9 +55,8 @@ def resolve_worker_env(project_dir: str = PROJECT_DIR, snapshot_dir: str = TENGA
             text=True,
             check=True,
         ).stdout.strip()
-        env["LEAN_PATH"] = f"{snapshot_dir}:{base_lp}" if base_lp else snapshot_dir
-        return [REPL_BIN], env
-    return ["lake", "env", REPL_BIN], env
+        env["LEAN_PATH"] = f"{real_snap}:{base_lp}" if base_lp else real_snap
+    return env
 
 
 # NOTE: Dockerfile `ENV FOO="a\nb"` stores a LITERAL backslash-n, not a
@@ -84,15 +84,27 @@ class ReplWorker:
 
     async def start(self):
         self.ready = False
-        cmd, sub_env = resolve_worker_env()
-        self.proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=PROJECT_DIR,
-            env=sub_env,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        sub_env = resolve_worker_env()
+        if TENGAI_SNAPSHOT_DIR:
+            self.proc = await asyncio.create_subprocess_exec(
+                REPL_BIN,
+                cwd=PROJECT_DIR,
+                env=sub_env,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        else:
+            self.proc = await asyncio.create_subprocess_exec(
+                "lake",
+                "env",
+                REPL_BIN,
+                cwd=PROJECT_DIR,
+                env=sub_env,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
         # Initial import — creates env 0 that all requests build on.
         resp = await self._roundtrip({"cmd": IMPORTS}, timeout=INIT_TIMEOUT_S)
         if "env" not in resp:
