@@ -16,16 +16,57 @@ so one poisoned request cannot brick the service.
 import asyncio
 import json
 import os
+import re
+import subprocess
 import time
 
 REPL_BIN = os.environ.get("REPL_BIN", "/opt/repl/.lake/build/bin/repl")
 PROJECT_DIR = os.environ.get("GATEWAY_DIR", "/opt/gateway")
 POOL_SIZE = int(os.environ.get("POOL_SIZE", "2"))
+TENGAI_SNAPSHOT_DIR = os.environ.get("TENGAI_SNAPSHOT_DIR", "").strip()
+TENGAI_EXTRA_IMPORTS = os.environ.get("TENGAI_EXTRA_IMPORTS", "").strip()
+MOD_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")
+
+
+def resolve_effective_imports(base_imports: str, extra_csv: str = TENGAI_EXTRA_IMPORTS) -> str:
+    lines = [ln.strip() for ln in base_imports.replace("\\n", "\n").splitlines() if ln.strip()]
+    seen = set(lines)
+    for part in extra_csv.split(","):
+        mod = part.strip()
+        if not mod:
+            continue
+        if not MOD_NAME_RE.fullmatch(mod):
+            raise ValueError(f"invalid Lean module in TENGAI_EXTRA_IMPORTS: {mod!r}")
+        imp = f"import {mod}"
+        if imp not in seen:
+            lines.append(imp)
+            seen.add(imp)
+    return "\n".join(lines)
+
+
+def resolve_worker_env(project_dir: str = PROJECT_DIR, snapshot_dir: str = TENGAI_SNAPSHOT_DIR) -> tuple[list[str], dict[str, str]]:
+    env = dict(os.environ)
+    if snapshot_dir:
+        base_lp = subprocess.run(
+            ["lake", "env", "printenv", "LEAN_PATH"],
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        env["LEAN_PATH"] = f"{snapshot_dir}:{base_lp}" if base_lp else snapshot_dir
+        return [REPL_BIN], env
+    return ["lake", "env", REPL_BIN], env
+
+
 # NOTE: Dockerfile `ENV FOO="a\nb"` stores a LITERAL backslash-n, not a
 # newline — Docker does not process escapes there. Lean then parses only the
 # first import and errors on the rest (silently, since the REPL still returns
 # an env). Decode escaped newlines so both spellings work.
-IMPORTS = os.environ.get("REPL_IMPORTS", "import Mathlib\nimport Architect").replace("\\n", "\n")
+IMPORTS = resolve_effective_imports(
+    os.environ.get("REPL_IMPORTS", "import Tengai\nimport TengaiSolver"),
+    TENGAI_EXTRA_IMPORTS,
+)
 # Lazy mode: don't warm daemons at boot; spawn on first request and shut down
 # after IDLE_SHUTDOWN_S of inactivity (Leak XIV uses this — it is called once
 # per solved blueprint, so keeping 5 GB resident around the clock is waste).
@@ -43,9 +84,11 @@ class ReplWorker:
 
     async def start(self):
         self.ready = False
+        cmd, sub_env = resolve_worker_env()
         self.proc = await asyncio.create_subprocess_exec(
-            "lake", "env", REPL_BIN,
+            *cmd,
             cwd=PROJECT_DIR,
+            env=sub_env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,

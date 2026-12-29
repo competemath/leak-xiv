@@ -7,19 +7,14 @@ colorFrom: green
 colorTo: yellow
 sdk: docker
 pinned: false
+short_description: Tengai v4.37.1 + tengai-audit + OCaml WARRANT certification gate
 ---
 
-# Leak XIV — assembly verifier
+# Leak XIV — Assembly Verifier on Tengai @ v4.37.1 + OCaml WARRANT
 
-The certification gate for the Goedel-Architect pipeline: compiles the fully
-assembled, sorry-free final proof end-to-end against Mathlib v4.32.0. The
-only exit that counts — node solves and model prose are advisory. See the
-`architect` strategy in
-[nextjs-ai-chatbot](https://github.com/mikael-bashir/nextjs-ai-chatbot).
+The final zero-trust certification gate for the Goedel-Architect pipeline,
+repurposed from Mathlib `v4.32.0` onto **[Tengai](https://github.com/competemath/tengai)**
+(`leanprover/lean4:v4.37.1`) with dual independent kernel checking:
 
-Internally lazy (warms its Lean daemon on first `/verify`, naps after 15 min
-idle) — this saves RAM inside the Space's own hardware allocation; the
-Space-level sleep timer is what actually stops billing.
-
-Set the `LEAK_SERVICE_TOKEN` Space secret to require
-`Authorization: Bearer <token>` on every request except `/health`.
+1. **Lean 4 `v4.37.1` Kernel + Axiom Closure Gate**: verifies exact target theorem signature, zero `sorry`, and zero unpermitted axioms outside `{propext, Classical.choice, Quot.sound}`.
+2. **`tengai-audit` (`trustLevel := 0`) + OCaml [WARRANT](https://github.com/competemath/warrant) (`82ae0cf9ef`)**: exports the complete transitive kernel proof DAG via `lean4export` and independently typechecks every constant in OCaml `WARRANT`.
